@@ -1,15 +1,16 @@
-import type { LocalImageItem, NativeSchemeConfig, SchemeFetchResult } from './types';
+import type { AssetFetchResult, LocalImageItem, LoopbackAuthMode, NativeLoopbackConfig } from './types';
 
-export function getSchemeConfig(): NativeSchemeConfig {
-  return (
-    window.__NATIVE_SCHEME_CONFIG__ ?? {
-      scheme: 'app-local',
-    }
-  );
+export function getLoopbackConfig(): NativeLoopbackConfig | null {
+  const cfg = window.__NATIVE_LOOPBACK_CONFIG__;
+  if (!cfg || !cfg.baseUrl) return null;
+  return cfg;
 }
 
-export async function fetchImageList(scheme: string): Promise<LocalImageItem[]> {
-  const res = await fetch(`${scheme}://api/images`, { mode: 'cors' });
+export async function fetchImageList(config: NativeLoopbackConfig): Promise<LocalImageItem[]> {
+  const res = await fetch(`${config.baseUrl}/api/images`, {
+    mode: 'cors',
+    headers: { Authorization: `Bearer ${config.token}` },
+  });
   if (!res.ok) {
     throw new Error(`无法拉取本地素材列表 (HTTP ${res.status})`);
   }
@@ -19,20 +20,36 @@ export async function fetchImageList(scheme: string): Promise<LocalImageItem[]> 
 
 export async function fetchLocalImage(
   item: LocalImageItem,
-  scheme: string,
-  options: { triggerPreflight: boolean; maxWidth: number },
-): Promise<SchemeFetchResult> {
-  const qs = options.maxWidth > 0 ? `?w=${options.maxWidth}&q=82` : '';
-  const url = `${scheme}://${item.scope}/${encodeURIComponent(item.relativePath)}${qs}`;
-  const requestHeaders: Record<string, string> = {};
-  if (options.triggerPreflight) {
-    requestHeaders['X-Demo-Request-Id'] = `scheme-${Date.now()}`;
+  config: NativeLoopbackConfig,
+  options: { triggerPreflight: boolean; maxWidth: number; authMode: LoopbackAuthMode },
+): Promise<AssetFetchResult> {
+  const params = new URLSearchParams();
+  if (options.maxWidth > 0) {
+    params.set('w', String(options.maxWidth));
+    params.set('q', '82');
   }
 
+  const tokenToSend = options.authMode === 'invalid' ? 'wrong-token-demo' : config.token;
+  if (options.authMode === 'query') {
+    params.set('token', tokenToSend);
+  }
+
+  const qs = params.toString();
+  const url = `${config.baseUrl}/images/${item.scope}/${encodeURIComponent(item.relativePath)}${qs ? `?${qs}` : ''}`;
+
+  const requestHeaders: Record<string, string> = {};
+  if (options.authMode !== 'query') {
+    requestHeaders['Authorization'] = `Bearer ${tokenToSend}`;
+  }
+  if (options.triggerPreflight) {
+    requestHeaders['X-Demo-Request-Id'] = `loopback-${Date.now()}`;
+  }
+
+  const willPreflight = options.authMode !== 'query' || options.triggerPreflight;
   const originHost = window.location.hostname || 'HTTPS';
-  const flowSteps = options.triggerPreflight
-    ? [`HTTPS (${originHost})`, 'OPTIONS 204', `${scheme}:// GET`, 'Blob 直出']
-    : [`HTTPS (${originHost})`, `${scheme}:// GET`, 'CORS 放行', 'Blob 直出'];
+  const flowSteps = willPreflight
+    ? [`HTTPS (${originHost})`, 'OPTIONS 204', '127.0.0.1 Token 校验', 'Blob 直出']
+    : [`HTTPS (${originHost})`, '127.0.0.1 Query 校验', 'CORS 放行', 'Blob 直出'];
 
   const start = performance.now();
 
@@ -97,9 +114,9 @@ export async function fetchLocalImage(
 }
 
 export async function testPathTraversalAttack(
-  scheme: string,
+  config: NativeLoopbackConfig,
 ): Promise<{ status: number; message: string; url: string }> {
-  const url = `${scheme}://sandbox-documents/%2e%2e/secret.plist`;
+  const url = `${config.baseUrl}/images/sandbox-documents/%2e%2e/secret.plist?token=${encodeURIComponent(config.token)}`;
   const res = await fetch(url, { mode: 'cors' });
   const text = await res.text();
   return {
@@ -127,6 +144,7 @@ function collectExposedHeaders(response: Response): Record<string, string> {
     'etag',
     'accept-ranges',
     'x-bridge-strategy',
+    'x-auth-mode',
     'x-image-scope',
     'x-image-transform',
     'x-original-size',

@@ -1,7 +1,10 @@
 export type ImageSourceScope = 'bundle' | 'sandbox-documents' | 'sandbox-caches';
 
-export interface NativeSchemeConfig {
-  scheme: string;
+export type LoopbackAuthMode = 'bearer' | 'query' | 'invalid';
+
+export interface NativeLoopbackConfig {
+  baseUrl: string;
+  token: string;
   iosVersion?: string;
   initialImageId?: string;
 }
@@ -17,7 +20,7 @@ export interface LocalImageItem {
   note: string;
 }
 
-export interface SchemeFetchResult {
+export interface AssetFetchResult {
   requestUrl: string;
   ok: boolean;
   statusCodeLabel: string;
@@ -34,7 +37,7 @@ export interface SchemeFetchResult {
 
 declare global {
   interface Window {
-    __NATIVE_SCHEME_CONFIG__?: NativeSchemeConfig;
+    __NATIVE_LOOPBACK_CONFIG__?: NativeLoopbackConfig;
     __ON_NATIVE_SELECT_IMAGE__?: (item: LocalImageItem) => void;
   }
 }

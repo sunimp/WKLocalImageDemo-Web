@@ -4,28 +4,29 @@ import {
   fetchImageList,
   fetchLocalImage,
   formatBytes,
-  getSchemeConfig,
+  getLoopbackConfig,
   testPathTraversalAttack,
 } from './schemeClient';
-import type { LocalImageItem, SchemeFetchResult } from './types';
+import type { AssetFetchResult, LocalImageItem, LoopbackAuthMode, NativeLoopbackConfig } from './types';
 
 type MainTab = 'image' | 'capabilities' | 'cors';
 
 export const App: React.FC = () => {
-  const [scheme] = useState(() => getSchemeConfig().scheme);
+  const [config] = useState<NativeLoopbackConfig | null>(() => getLoopbackConfig());
   const [selectedItem, setSelectedItem] = useState<LocalImageItem | null>(null);
   const [mainTab, setMainTab] = useState<MainTab>('image');
   const [maxWidth, setMaxWidth] = useState<number>(0);
   const [triggerPreflight, setTriggerPreflight] = useState<boolean>(true);
-  const [result, setResult] = useState<SchemeFetchResult | null>(null);
+  const [authMode, setAuthMode] = useState<LoopbackAuthMode>('bearer');
+  const [result, setResult] = useState<AssetFetchResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [lastRunInfo, setLastRunInfo] = useState<{ count: number; time: string } | null>(null);
   const [traversalLog, setTraversalLog] = useState<string | null>(null);
-  const [outsideAppWarning, setOutsideAppWarning] = useState<string | null>(null);
+  const [initError, setInitError] = useState<string | null>(null);
 
   const objectUrlRef = useRef<string | null>(null);
-  const optsRef = useRef({ triggerPreflight, maxWidth });
-  optsRef.current = { triggerPreflight, maxWidth };
+  const optsRef = useRef({ triggerPreflight, maxWidth, authMode });
+  optsRef.current = { triggerPreflight, maxWidth, authMode };
 
   const revokeUrl = useCallback(() => {
     if (objectUrlRef.current) {
@@ -37,10 +38,14 @@ export const App: React.FC = () => {
   useEffect(() => () => revokeUrl(), [revokeUrl]);
 
   const runFetch = useCallback(
-    async (item: LocalImageItem, opts: { triggerPreflight: boolean; maxWidth: number }) => {
+    async (
+      item: LocalImageItem,
+      cfg: NativeLoopbackConfig,
+      opts: { triggerPreflight: boolean; maxWidth: number; authMode: LoopbackAuthMode },
+    ) => {
       setLoading(true);
       revokeUrl();
-      const res = await fetchLocalImage(item, scheme, opts);
+      const res = await fetchLocalImage(item, cfg, opts);
       if (res.objectUrl) {
         objectUrlRef.current = res.objectUrl;
       }
@@ -51,7 +56,7 @@ export const App: React.FC = () => {
       }));
       setLoading(false);
     },
-    [revokeUrl, scheme],
+    [revokeUrl],
   );
 
   // 供 Native SwiftUI 点击缩略图或写入沙盒 PNG 时实时推送选中项
@@ -59,69 +64,92 @@ export const App: React.FC = () => {
     window.__ON_NATIVE_SELECT_IMAGE__ = (item: LocalImageItem) => {
       setSelectedItem(item);
       setTraversalLog(null);
-      void runFetch(item, optsRef.current);
+      if (config) {
+        void runFetch(item, config, optsRef.current);
+      }
     };
     return () => {
       delete window.__ON_NATIVE_SELECT_IMAGE__;
     };
-  }, [runFetch]);
+  }, [config, runFetch]);
 
-  // 初始经由 app-local://api/images 拉取本地图片列表并加载首张
   useEffect(() => {
+    if (!config) return;
     let cancelled = false;
     (async () => {
       try {
-        const list = await fetchImageList(scheme);
+        const list = await fetchImageList(config);
         if (cancelled) return;
-        const initialId = getSchemeConfig().initialImageId;
-        const initial = list.find((x) => x.id === initialId) ?? list[0] ?? null;
+        const initial = list.find((x) => x.id === config.initialImageId) ?? list[0] ?? null;
         if (initial) {
           setSelectedItem(initial);
-          await runFetch(initial, optsRef.current);
+          await runFetch(initial, config, optsRef.current);
         }
-      } catch {
+      } catch (err) {
         if (!cancelled) {
-          setOutsideAppWarning(
-            `当前浏览器无法解析自定义协议 ${scheme}://。请在 iOS WKLocalImageDemo App 的 WKWebView 中打开本 HTTPS 页面。`,
-          );
+          setInitError(err instanceof Error ? err.message : String(err));
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [runFetch, scheme]);
+  }, [config, runFetch]);
+
+  if (!config) {
+    return (
+      <main className="page">
+        <div className="info-banner">
+          <h3>WKLocalImageDemo Remote HTTPS H5</h3>
+          <p>
+            未检测到宿主注入的 <code>window.__NATIVE_LOOPBACK_CONFIG__</code>。请在 iOS
+            WKLocalImageDemo App 的 WKWebView 中打开本页面。
+          </p>
+          <p className="muted-sm">Origin: {window.location.origin}</p>
+        </div>
+      </main>
+    );
+  }
+
+  if (initError) {
+    return (
+      <main className="page">
+        <div className="info-banner">
+          <h3>连接本机 Loopback 服务失败</h3>
+          <p className="err-text">{initError}</p>
+          <p className="muted-sm">
+            Origin: {window.location.origin} · Target: {config.baseUrl}
+          </p>
+        </div>
+      </main>
+    );
+  }
 
   const handleWidthChange = (nextWidth: number) => {
     setMaxWidth(nextWidth);
     if (selectedItem) {
-      void runFetch(selectedItem, { triggerPreflight, maxWidth: nextWidth });
+      void runFetch(selectedItem, config, { triggerPreflight, maxWidth: nextWidth, authMode });
     }
   };
 
   const handlePreflightToggle = (checked: boolean) => {
     setTriggerPreflight(checked);
     if (selectedItem) {
-      void runFetch(selectedItem, { triggerPreflight: checked, maxWidth });
+      void runFetch(selectedItem, config, { triggerPreflight: checked, maxWidth, authMode });
+    }
+  };
+
+  const handleAuthModeChange = (nextAuth: LoopbackAuthMode) => {
+    setAuthMode(nextAuth);
+    if (selectedItem) {
+      void runFetch(selectedItem, config, { triggerPreflight, maxWidth, authMode: nextAuth });
     }
   };
 
   const handleTestTraversal = async () => {
-    const res = await testPathTraversalAttack(scheme);
+    const res = await testPathTraversalAttack(config);
     setTraversalLog(`越权拦截验证：GET ${res.url} → HTTP ${res.status} (${res.message})`);
   };
-
-  if (outsideAppWarning) {
-    return (
-      <main className="page">
-        <div className="info-banner">
-          <h3>WKURLSchemeHandler Remote HTTPS H5</h3>
-          <p>{outsideAppWarning}</p>
-          <p className="muted-sm">Origin: {window.location.origin}</p>
-        </div>
-      </main>
-    );
-  }
 
   const savedPct =
     result && result.originalSize > 0 && result.blobSize > 0 && result.blobSize < result.originalSize
@@ -143,7 +171,7 @@ export const App: React.FC = () => {
           className={mainTab === 'capabilities' ? 'active' : ''}
           onClick={() => setMainTab('capabilities')}
         >
-          Scheme 能力
+          扩展能力
         </button>
         <button
           type="button"
@@ -182,7 +210,7 @@ export const App: React.FC = () => {
 
           <div className="stage checkerboard">
             {loading || !result ? (
-              <div className="stage-msg">Fetching via {scheme}:// ...</div>
+              <div className="stage-msg">Fetching via 127.0.0.1 ...</div>
             ) : result.ok && result.objectUrl ? (
               <>
                 <img src={result.objectUrl} alt={selectedItem?.fileName} className="stage-img" />
@@ -215,18 +243,16 @@ export const App: React.FC = () => {
               <div className="meta-chips">
                 <span className="metric-chip">Origin: {window.location.origin}</span>
                 <span className="metric-chip">Transform: {result.transform}</span>
-                <span className="metric-chip">
-                  {triggerPreflight ? 'CORS + OPTIONS ✓' : '简单 CORS ✓'}
-                </span>
+                <span className="metric-chip">豁免 Mixed Content ✓</span>
               </div>
             </>
           )}
         </section>
       )}
 
-      {/* Tab 2: Scheme 进阶能力 */}
+      {/* Tab 2: 扩展能力 */}
       {mainTab === 'capabilities' && (
-        <SchemePlayground scheme={scheme} selectedItem={selectedItem} />
+        <SchemePlayground config={config} selectedItem={selectedItem} />
       )}
 
       {/* Tab 3: CORS & 抓包 */}
@@ -234,7 +260,7 @@ export const App: React.FC = () => {
         <section className="lab-card">
           <div className="lab-header">
             <div>
-              <span className="lab-title">HTTPS → {scheme}:// CORS 实验</span>
+              <span className="lab-title">HTTPS → 127.0.0.1 CORS 实验</span>
               {lastRunInfo && (
                 <span className="run-stamp">
                   第 {lastRunInfo.count} 次 · {lastRunInfo.time}
@@ -245,7 +271,9 @@ export const App: React.FC = () => {
               type="button"
               className="mini-btn"
               disabled={loading || !selectedItem}
-              onClick={() => selectedItem && void runFetch(selectedItem, { triggerPreflight, maxWidth })}
+              onClick={() =>
+                selectedItem && void runFetch(selectedItem, config, { triggerPreflight, maxWidth, authMode })
+              }
             >
               {loading ? '测试中...' : '重新测试'}
             </button>
@@ -271,6 +299,25 @@ export const App: React.FC = () => {
             />
           </label>
 
+          <div className="lab-row">
+            <div>
+              <div className="lab-label">一次性 Token 鉴权</div>
+              <div className="lab-desc">切到「错 Token」直观看 HTTP 401 拦截</div>
+            </div>
+            <div className="segmented small">
+              {(['bearer', 'query', 'invalid'] as LoopbackAuthMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  className={authMode === mode ? 'active' : ''}
+                  onClick={() => handleAuthModeChange(mode)}
+                >
+                  {mode === 'bearer' ? 'Bearer' : mode === 'query' ? 'Query' : '错 Token'}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <button type="button" className="ghost-btn" onClick={() => void handleTestTraversal()}>
             测试 ../ 路径穿越拦截 (HTTP 403)
           </button>
@@ -280,6 +327,9 @@ export const App: React.FC = () => {
           <div className="inspector">
             <div className="insp-line">
               <span>H5 Origin:</span> <code>{window.location.origin}</code>
+            </div>
+            <div className="insp-line">
+              <span>Loopback API:</span> <code>{config.baseUrl}</code>
             </div>
             {result && (
               <>

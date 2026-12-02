@@ -1,32 +1,26 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { formatBytes } from '../schemeClient';
-import type { LocalImageItem } from '../types';
+import type { LocalImageItem, NativeLoopbackConfig } from '../types';
 
 interface Props {
-  scheme: string;
+  config: NativeLoopbackConfig;
   selectedItem: LocalImageItem | null;
 }
 
-export const SchemePlayground: React.FC<Props> = ({ scheme, selectedItem }) => {
+export const SchemePlayground: React.FC<Props> = ({ config, selectedItem }) => {
   const [qrText, setQrText] = useState('https://github.com/sunimp/WKLocalImageDemo');
   const [rangeResult, setRangeResult] = useState<string | null>(null);
   const [apiOutput, setApiOutput] = useState<string | null>(null);
   const [cachedETag, setCachedETag] = useState<string | null>(null);
   const [etagLog, setEtagLog] = useState<string | null>(null);
-  const [streamStatus, setStreamStatus] = useState<string>('待测试');
-  const abortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
-    };
-  }, []);
+  const authHeaders = { Authorization: `Bearer ${config.token}` };
 
   const handleTestRange = async () => {
-    const url = `${scheme}://media/demo-chord.wav`;
+    const url = `${config.baseUrl}/media/demo-chord.wav`;
     const res = await fetch(url, {
       mode: 'cors',
-      headers: { Range: 'bytes=0-4095' },
+      headers: { ...authHeaders, Range: 'bytes=0-4095' },
     });
     const buf = await res.arrayBuffer();
     const contentRange = res.headers.get('content-range') || '-';
@@ -34,21 +28,24 @@ export const SchemePlayground: React.FC<Props> = ({ scheme, selectedItem }) => {
   };
 
   const handleGetDeviceAPI = async () => {
-    const res = await fetch(`${scheme}://api/device-info`, { mode: 'cors' });
+    const res = await fetch(`${config.baseUrl}/api/device-info`, {
+      mode: 'cors',
+      headers: authHeaders,
+    });
     const json = await res.json();
     setApiOutput(`GET /api/device-info (${res.status})\n${JSON.stringify(json, null, 2)}`);
   };
 
   const handlePostEchoAPI = async () => {
     const payload = {
-      from: `HTTPS H5 (${window.location.origin})`,
+      from: `Real HTTPS (${window.location.origin})`,
       selectedFile: selectedItem?.fileName ?? 'none',
       sentAt: new Date().toISOString(),
     };
-    const res = await fetch(`${scheme}://api/echo`, {
+    const res = await fetch(`${config.baseUrl}/api/echo`, {
       method: 'POST',
       mode: 'cors',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...authHeaders, 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
     const json = await res.json();
@@ -57,8 +54,8 @@ export const SchemePlayground: React.FC<Props> = ({ scheme, selectedItem }) => {
 
   const handleTestETag = async () => {
     if (!selectedItem) return;
-    const url = `${scheme}://${selectedItem.scope}/${encodeURIComponent(selectedItem.relativePath)}`;
-    const headers: Record<string, string> = {};
+    const url = `${config.baseUrl}/images/${selectedItem.scope}/${encodeURIComponent(selectedItem.relativePath)}`;
+    const headers: Record<string, string> = { ...authHeaders };
     if (cachedETag) {
       headers['If-None-Match'] = cachedETag;
     }
@@ -76,39 +73,15 @@ export const SchemePlayground: React.FC<Props> = ({ scheme, selectedItem }) => {
     }
   };
 
-  const handleStartSlowStream = async () => {
-    if (!selectedItem) return;
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-    setStreamStatus('分块流式拉取中（1.6s）... 可随时点「Abort 取消」');
-
-    const url = `${scheme}://stream/slow/${selectedItem.scope}/${encodeURIComponent(selectedItem.relativePath)}?chunks=8&intervalMs=200`;
-    const start = performance.now();
-    try {
-      const res = await fetch(url, { mode: 'cors', signal: controller.signal });
-      const blob = await res.blob();
-      const ms = Math.round(performance.now() - start);
-      setStreamStatus(`流式完成：HTTP ${res.status} · ${formatBytes(blob.size)} · ${ms}ms`);
-    } catch (err) {
-      const ms = Math.round(performance.now() - start);
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        setStreamStatus(`已安全 Abort（${ms}ms）：Native webView(_:stop:) 已清理任务，零崩溃 ✓`);
-      } else {
-        setStreamStatus(`异常: ${String(err)}`);
-      }
-    }
-  };
-
-  const qrUrl = `${scheme}://generate/qr?text=${encodeURIComponent(qrText)}&size=220`;
-  const audioUrl = `${scheme}://media/demo-chord.wav`;
+  const qrUrl = `${config.baseUrl}/generate/qr?text=${encodeURIComponent(qrText)}&size=220&token=${encodeURIComponent(config.token)}`;
+  const audioUrl = `${config.baseUrl}/media/demo-chord.wav?token=${encodeURIComponent(config.token)}`;
 
   return (
     <div className="play-grid">
       <section className="play-card">
         <div className="play-head">
           <span className="play-title">① CoreImage 实时生成二维码 PNG</span>
-          <span className="metric-chip">generate/qr</span>
+          <span className="metric-chip">/generate/qr</span>
         </div>
         <div className="qr-row">
           <img src={qrUrl} alt="QR Code" className="qr-img" />
@@ -121,7 +94,7 @@ export const SchemePlayground: React.FC<Props> = ({ scheme, selectedItem }) => {
               placeholder="输入任意文本即时生成..."
             />
             <div className="muted-sm">
-              由 Native <code>CIQRCodeGenerator</code> 动态渲染 PNG 经 <code>{scheme}://</code> 返回
+              由 Native <code>CIQRCodeGenerator</code> 渲染 PNG 经 <code>127.0.0.1</code> 返回
             </div>
           </div>
         </div>
@@ -129,7 +102,7 @@ export const SchemePlayground: React.FC<Props> = ({ scheme, selectedItem }) => {
 
       <section className="play-card">
         <div className="play-head">
-          <span className="play-title">② Range 206 分片流式媒体</span>
+          <span className="play-title">② Range 206 分片流式音频</span>
           <button type="button" className="mini-btn" onClick={() => void handleTestRange()}>
             测 Range 206
           </button>
@@ -153,7 +126,7 @@ export const SchemePlayground: React.FC<Props> = ({ scheme, selectedItem }) => {
         {apiOutput ? (
           <pre className="json-pre">{apiOutput}</pre>
         ) : (
-          <div className="muted-sm">点击 GET 读设备状态，或 POST 实测读取 request.httpBody</div>
+          <div className="muted-sm">点击 GET 读设备状态，或 POST 实测读取 HTTP Body</div>
         )}
       </section>
 
@@ -181,25 +154,6 @@ export const SchemePlayground: React.FC<Props> = ({ scheme, selectedItem }) => {
         <div className="code-log">
           {etagLog ?? '先点「首次请求」拿 ETag，再点一次带 If-None-Match 命中 304'}
         </div>
-      </section>
-
-      <section className="play-card">
-        <div className="play-head">
-          <span className="play-title">⑤ 分块流式 + stop: 取消防崩溃</span>
-          <div className="btn-pair">
-            <button type="button" className="mini-btn" onClick={() => void handleStartSlowStream()}>
-              发起慢请求
-            </button>
-            <button
-              type="button"
-              className="mini-btn danger"
-              onClick={() => abortRef.current?.abort()}
-            >
-              Abort 取消
-            </button>
-          </div>
-        </div>
-        <div className="code-log">{streamStatus}</div>
       </section>
     </div>
   );
