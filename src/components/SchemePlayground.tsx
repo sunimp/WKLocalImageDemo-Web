@@ -14,13 +14,13 @@ export const SchemePlayground: React.FC<Props> = ({ config, selectedItem }) => {
   const [cachedETag, setCachedETag] = useState<string | null>(null);
   const [etagLog, setEtagLog] = useState<string | null>(null);
 
-  const authHeaders = { Authorization: `Bearer ${config.token}` };
+  const tokenParam = `token=${encodeURIComponent(config.token)}`;
 
   const handleTestRange = async () => {
-    const url = `${config.baseUrl}/media/demo-chord.wav`;
+    const url = `${config.baseUrl}/media/demo-chord.wav?${tokenParam}`;
     const res = await fetch(url, {
       mode: 'cors',
-      headers: { ...authHeaders, Range: 'bytes=0-4095' },
+      headers: { Range: 'bytes=0-4095' },
     });
     const buf = await res.arrayBuffer();
     const contentRange = res.headers.get('content-range') || '-';
@@ -28,9 +28,8 @@ export const SchemePlayground: React.FC<Props> = ({ config, selectedItem }) => {
   };
 
   const handleGetDeviceAPI = async () => {
-    const res = await fetch(`${config.baseUrl}/api/device-info`, {
+    const res = await fetch(`${config.baseUrl}/api/device-info?${tokenParam}`, {
       mode: 'cors',
-      headers: authHeaders,
     });
     const json = await res.json();
     setApiOutput(`GET /api/device-info (${res.status})\n${JSON.stringify(json, null, 2)}`);
@@ -42,10 +41,10 @@ export const SchemePlayground: React.FC<Props> = ({ config, selectedItem }) => {
       selectedFile: selectedItem?.fileName ?? 'none',
       sentAt: new Date().toISOString(),
     };
-    const res = await fetch(`${config.baseUrl}/api/echo`, {
+    const res = await fetch(`${config.baseUrl}/api/echo?${tokenParam}`, {
       method: 'POST',
       mode: 'cors',
-      headers: { ...authHeaders, 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'text/plain' },
       body: JSON.stringify(payload),
     });
     const json = await res.json();
@@ -54,8 +53,8 @@ export const SchemePlayground: React.FC<Props> = ({ config, selectedItem }) => {
 
   const handleTestETag = async () => {
     if (!selectedItem) return;
-    const url = `${config.baseUrl}/images/${selectedItem.scope}/${encodeURIComponent(selectedItem.relativePath)}`;
-    const headers: Record<string, string> = { ...authHeaders };
+    const url = `${config.baseUrl}/images/${selectedItem.scope}/${encodeURIComponent(selectedItem.relativePath)}?${tokenParam}`;
+    const headers: Record<string, string> = {};
     if (cachedETag) {
       headers['If-None-Match'] = cachedETag;
     }

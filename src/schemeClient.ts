@@ -7,10 +7,10 @@ export function getLoopbackConfig(): NativeLoopbackConfig | null {
 }
 
 export async function fetchImageList(config: NativeLoopbackConfig): Promise<LocalImageItem[]> {
-  const res = await fetch(`${config.baseUrl}/api/images`, {
-    mode: 'cors',
-    headers: { Authorization: `Bearer ${config.token}` },
-  });
+  // 使用 Query Token 简单跨源请求（不触发 OPTIONS Preflight），
+  // 确保 WKWebView 正常回调 WKNavigationDelegate.didReceive(challenge:) 完成本机 TLS 证书 Pinning。
+  const url = `${config.baseUrl}/api/images?token=${encodeURIComponent(config.token)}`;
+  const res = await fetch(url, { mode: 'cors' });
   if (!res.ok) {
     throw new Error(`无法拉取本地素材列表 (HTTP ${res.status})`);
   }

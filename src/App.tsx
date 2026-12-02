@@ -16,8 +16,8 @@ export const App: React.FC = () => {
   const [selectedItem, setSelectedItem] = useState<LocalImageItem | null>(null);
   const [mainTab, setMainTab] = useState<MainTab>('image');
   const [maxWidth, setMaxWidth] = useState<number>(0);
-  const [triggerPreflight, setTriggerPreflight] = useState<boolean>(true);
-  const [authMode, setAuthMode] = useState<LoopbackAuthMode>('bearer');
+  const [triggerPreflight, setTriggerPreflight] = useState<boolean>(false);
+  const [authMode, setAuthMode] = useState<LoopbackAuthMode>('query');
   const [result, setResult] = useState<AssetFetchResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [lastRunInfo, setLastRunInfo] = useState<{ count: number; time: string } | null>(null);
